@@ -222,7 +222,7 @@ class BookingProductRepository extends Repository
                 continue;
             }
 
-            $isOverLapping = array_any($tempSlots, fn ($slot) => (
+            $isOverLapping = array_any($tempSlots, fn (array $slot): bool => (
                 $slot['from'] <= $from
                 && $slot['to'] >= $from
             ) || (
