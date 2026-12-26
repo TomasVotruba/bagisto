@@ -1,0 +1,60 @@
+name: Pest Trial
+
+on:
+  push:
+    branches: [pest-speed-trial]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        repeat: [1, 2, 3]
+        variant: [plain, no-memory-cap, no-junit, pcov, no-opcache, opcache-cli]
+        include:
+          - { variant: plain, junit: '--log-junit /tmp/junit.xml' }
+          - { variant: no-memory-cap, junit: '--log-junit /tmp/junit.xml', memory: '-1' }
+          - { variant: no-junit }
+          - { variant: pcov, junit: '--log-junit /tmp/junit.xml', coverage: pcov }
+          - { variant: no-opcache, junit: '--log-junit /tmp/junit.xml', ini: ', opcache.enable=0, opcache.enable_cli=0, opcache.jit=disable' }
+          - { variant: opcache-cli, junit: '--log-junit /tmp/junit.xml', ini: ', opcache.enable_cli=1, opcache.jit=disable' }
+    name: ${{ matrix.variant }} ${{ matrix.repeat }}
+    services:
+      database:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: bagisto
+        ports:
+          - 3306
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+        with:
+          php-version: '8.5'
+          extensions: curl, fileinfo, gd, intl, mbstring, openssl, pdo, pdo_mysql, tokenizer, zip
+          ini-values: error_reporting=E_ALL${{ matrix.ini }}
+          coverage: ${{ matrix.coverage }}
+          tools: composer:v2
+      - uses: ./.github/actions/setup-bagisto
+        with:
+          db-connection: mysql
+          db-port: ${{ job.services.database.ports[3306] }}
+          db-username: root
+          db-password: root
+          app-env: testing
+          app-debug: "true"
+      - name: Show Settings
+        run: |
+          lscpu | grep 'Model name'
+          php -i | grep -E '^(opcache.enable|opcache.enable_cli|opcache.jit|opcache.jit_buffer_size|memory_limit|pcov.enabled) |^JIT|^Opcode Caching' || true
+          php -r 'echo "status: ", json_encode(function_exists("opcache_get_status") ? (opcache_get_status(false)["jit"] ?? opcache_get_status(false)) : null), "\n";'
+      - name: Run Pest
+        run: |
+          ${{ matrix.memory && format('export PEST_MEMORY_LIMIT={0}', matrix.memory) || 'true' }}
+          vendor/bin/pest --parallel --colors=never ${{ matrix.junit }}
